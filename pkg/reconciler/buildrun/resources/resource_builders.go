@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	buildapi "github.com/shipwright-io/build/pkg/apis/build/v1beta1"
 	"github.com/shipwright-io/build/pkg/config"
@@ -435,8 +436,37 @@ func applyHostUsers(taskRun *pipelineapi.TaskRun, strategy buildapi.BuilderStrat
 		taskRun.Spec.PodTemplate = &pod.PodTemplate{}
 	}
 	taskRun.Spec.PodTemplate.HostUsers = hostUsers
+	taskRun.Spec.PodTemplate.SecurityContext = userNamespacePodSecurityContext(hostUsers, strategy)
 
 	return nil
+}
+
+// userNamespacePodSecurityContext returns the pod-level security context for a
+// build pod that runs in a user namespace, or nil when none is needed.
+//
+// All steps already carry the user and group of the strategy, but the init
+// containers that Tekton adds do not. Tekton can require those to run as
+// non-root, while an admission controller can default their user to root. For
+// example, the nested-container SecurityContextConstraints of OpenShift does so
+// for pods in a user namespace, and the kubelet then refuses to start them.
+// Setting the strategy's user on the pod gives them an explicit non-root user.
+//
+// A strategy that runs as root is left alone, because init containers that must
+// run as non-root would otherwise inherit root and always fail.
+func userNamespacePodSecurityContext(hostUsers *bool, strategy buildapi.BuilderStrategy) *corev1.PodSecurityContext {
+	if hostUsers == nil || *hostUsers || strategy == nil {
+		return nil
+	}
+
+	securityContext := strategy.GetSecurityContext()
+	if securityContext == nil || securityContext.RunAsUser == 0 {
+		return nil
+	}
+
+	return &corev1.PodSecurityContext{
+		RunAsUser:  ptr.To(securityContext.RunAsUser),
+		RunAsGroup: ptr.To(securityContext.RunAsGroup),
+	}
 }
 
 func mergeTolerations(buildTolerations []corev1.Toleration, buildRunTolerations []corev1.Toleration) []corev1.Toleration {

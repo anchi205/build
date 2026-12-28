@@ -750,6 +750,27 @@ User namespaces require Kubernetes support on the cluster: they are enabled by d
 
 Shipwright passes `hostUsers` to Tekton through the TaskRun or PipelineRun pod template. Tekton Pipelines supports this field in v1.9.0 or later. It is not supported in v1.7, or v1.8, where build pods do not get a user namespace.
 
+#### Running init containers as non-root
+
+Tekton adds its own init containers to the build pod. Clusters can require these to run as non-root, for example with the `set-security-context` feature flag of Tekton, while an admission controller sets their user to root. The `nested-container` SecurityContextConstraints of OpenShift does this for containers that do not define a user. Kubernetes then does not start them, and the pod reports `container's runAsUser breaks non-root policy`.
+
+To avoid this, Shipwright also sets the `runAsUser` and `runAsGroup` from the `securityContext` of the build strategy on the pod when `hostUsers` is `false`. It does not do so if `runAsUser` is `0`. If a step must run as root inside the user namespace, define a non-root user for the strategy, and root for that step only:
+
+```yaml
+spec:
+  hostUsers: false
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+  steps:
+    - name: build-and-push
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+```
+
+The security context that Shipwright sets on the pod replaces a `securityContext` from the default pod template in the Tekton configuration.
+
 ## Steps Resource Definition
 
 All strategies steps can include a definition of resources(_limits and requests_) for CPU, memory and disk. For strategies with more than one step, each step(_container_) could require more resources than others. Strategy admins are free to define the values that they consider the best fit for each step. Also, identical strategies with the same steps that are only different in their name and step resources can be installed on the cluster to allow users to create a build with smaller and larger resource requirements.
